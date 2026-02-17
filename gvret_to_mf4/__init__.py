@@ -13,4 +13,5 @@
 # limitations under the License.
 
 from .core import convert_gvret_to_mf4
-__all__ = ["convert_gvret_to_mf4"]
+from .mf4_writer import CAN_MF4_Writer
+__all__ = ["convert_gvret_to_mf4", "CAN_MF4_Writer"]

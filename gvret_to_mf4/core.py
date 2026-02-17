@@ -17,9 +17,9 @@ import os
 import pandas as pd
 import numpy as np
 import binascii
-from asammdf import MDF, Signal
 import cantools
-from concurrent.futures import ThreadPoolExecutor
+
+from .mf4_writer import CAN_MF4_Writer
 
 _INITIAL_ERROR_LOG_COUNT = 10
 _ERROR_LOG_INTERVAL = 10000
@@ -121,8 +121,7 @@ def convert_gvret_to_mf4(
         logging.error(f"Failed to convert CAN IDs: {e}")
         raise
 
-    mdf = MDF()
-    data = {}
+    writer = CAN_MF4_Writer()
     total_rows = len(df)
 
     # Use itertuples(name=None) and access columns by index for robustness
@@ -148,45 +147,11 @@ def convert_gvret_to_mf4(
         if timestamp is None or pd.isna(timestamp):
             logging.warning(f"Invalid timestamp at row {idx}, skipping")
             continue
-        for signal, value in message.items():
-            if signal not in data:
-                data[signal] = ([], [])  # (timestamps, samples)
-            data[signal][0].append(timestamp)
-            data[signal][1].append(value)
+        writer.add_decoded_message(message, timestamp, row[idx_id])
 
-    # Sort to ensure that each signal’s samples are in strictly increasing timestamp order in the MF4 file
     logging.info(f"File {input_file} converted successfully, sorting")
-    def sort_and_create_signal(args):
-        key, value = args
-        timestamps, samples = value[0], value[1]
-        timestamps = np.array(timestamps)
-        samples = np.array(samples)
-        if len(timestamps) == 0:
-            return None
-        order = np.argsort(timestamps)
-        sorted_timestamps = timestamps[order]
-        sorted_samples = samples[order]
-        # Vectorized strictly increasing filter
-        mask = np.concatenate(([True], sorted_timestamps[1:] > sorted_timestamps[:-1]))
-        if not np.any(mask):
-            return None
-        sig = Signal(
-            samples=sorted_samples[mask],
-            timestamps=sorted_timestamps[mask],
-            name=key,
-            encoding='utf-8',
-            unit=''
-        )
-        return sig
-
-    with ThreadPoolExecutor() as executor:
-        for sig in executor.map(sort_and_create_signal, data.items()):
-            if sig is not None:
-                mdf.append(sig)
-
     try:
-        mdf.save(output_file)
-        logging.info(f"Saved to {output_file}")
+        writer.save(output_file)
     except Exception as e:
         logging.error(f"Failed to save MDF file: {e}")
         raise
