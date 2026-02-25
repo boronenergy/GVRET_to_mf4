@@ -14,6 +14,7 @@
 
 import logging
 import os
+import subprocess
 import pandas as pd
 import numpy as np
 import binascii
@@ -52,6 +53,23 @@ def convert_gvret_to_mf4(
     if not os.path.isfile(dbc_path):
         logging.error(f"DBC file not found: {dbc_path}")
         raise FileNotFoundError(f"DBC file not found: {dbc_path}")
+
+    # Get file creation time as Unix epoch seconds via PowerShell
+    try:
+        ps_cmd = (
+            "[DateTimeOffset]::new("
+            f"(Get-Item '{input_file}').CreationTime"
+            ").ToUnixTimeMilliseconds()"
+        )
+        result = subprocess.run(
+            ["powershell", "-Command", ps_cmd],
+            capture_output=True, text=True, check=True, timeout=10
+        )
+        file_start_unix = float(result.stdout.strip()) / 1000.0  # ms -> seconds
+        logging.info(f"File creation time (Unix s): {file_start_unix}")
+    except Exception as e:
+        logging.warning(f"Could not get file creation time via PowerShell: {e}. Falling back to os.path.getctime().")
+        file_start_unix = os.path.getctime(input_file)
 
     # Only read needed columns
     needed_cols = ["Time Stamp", "ID", "Extended", "Dir", "Bus", "LEN"] + [f"D{i}" for i in range(1, 9)]
@@ -109,7 +127,7 @@ def convert_gvret_to_mf4(
     if pandas_unit not in valid_units:
         raise ValueError(f"Unsupported time_unit: {time_unit}. Choose from 's', 'ms', 'us'.")
     try:
-        df["Time Stamp"] = pd.to_timedelta(df["Time Stamp"] - start_time, unit=pandas_unit).dt.total_seconds()
+        df["Time Stamp"] = file_start_unix + pd.to_timedelta(df["Time Stamp"] - start_time, unit=pandas_unit).dt.total_seconds()
     except Exception as e:
         logging.error(f"Failed to convert time units: {e}")
         raise
@@ -183,6 +201,21 @@ def convert_gvret_to_mf4(
         for sig in executor.map(sort_and_create_signal, data.items()):
             if sig is not None:
                 mdf.append(sig)
+
+    # Add human-readable UTC datetime string channel
+    unix_times = df["Time Stamp"].values
+    order = np.argsort(unix_times)
+    sorted_unix = unix_times[order]
+    dt_mask = np.concatenate(([True], sorted_unix[1:] > sorted_unix[:-1]))
+    sorted_unix = sorted_unix[dt_mask]
+    dt_strings = pd.to_datetime(sorted_unix, unit='s', utc=True).strftime('%Y-%m-%d %H:%M:%S.%f').values
+    mdf.append(Signal(
+        samples=dt_strings,
+        timestamps=sorted_unix,
+        name='DateTime_UTC',
+        encoding='utf-8',
+        unit=''
+    ))
 
     try:
         mdf.save(output_file)
