@@ -24,9 +24,14 @@ if __name__ == "__main__":
     parser.add_argument("dbc_path", help="Path to the DBC file for CAN decoding")
     parser.add_argument("--time_unit", default="us", choices=["s", "ms", "us"], help="Unit of the time column: s, ms, us (default: us)")
     args = parser.parse_args()
-    convert_gvret_to_mf4(
-        input_file=args.input_file,
-        output_file=args.output_file,
-        dbc_path=args.dbc_path,
-        time_unit=args.time_unit
-    )
+    try:
+        convert_gvret_to_mf4(
+            input_file=args.input_file,
+            output_file=args.output_file,
+            dbc_path=args.dbc_path,
+            time_unit=args.time_unit
+        )
+    except Exception as e:
+        logging.error(f"Conversion failed: {e}")
+        input("\nAn error occurred. Press Enter to exit...")
+        raise SystemExit(1)
