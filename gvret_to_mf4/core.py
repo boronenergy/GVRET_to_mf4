@@ -24,15 +24,16 @@ from concurrent.futures import ThreadPoolExecutor
 _INITIAL_ERROR_LOG_COUNT = 10
 _ERROR_LOG_INTERVAL = 10000
 
-def invalid_values(db) -> dict:
-    """{frame id: {signal: physical value}} of the raw codes the DBC labels "invalid".
-
-    A sender that has no valid reading (a NaN) sends that code; MF4 holds numbers only, so the conversion writes
-    NaN for it instead of a plausible-looking value.
-    """
-    return {m.frame_id: {s.name: s.conversion.raw_to_scaled(raw, decode_choices=False)
-                         for s in m.signals for raw, name in (s.choices or {}).items() if str(name) == "invalid"}
-            for m in db.messages}
+def channel_conversion(signal):
+    """asammdf conversion that takes a raw sample to its physical value, or to its value table text."""
+    linear = {"a": float(signal.scale), "b": float(signal.offset)}
+    if not signal.choices:
+        return None if (signal.scale, signal.offset) == (1, 0) else linear
+    conversion = {"default_addr": linear}
+    for i, (raw, name) in enumerate(signal.choices.items()):
+        conversion[f"val_{i}"] = raw
+        conversion[f"text_{i}"] = str(name).encode()
+    return conversion
 
 
 def convert_gvret_to_mf4(
@@ -132,7 +133,7 @@ def convert_gvret_to_mf4(
         logging.error(f"Failed to convert CAN IDs: {e}")
         raise
 
-    invalid = invalid_values(db)
+    signals = {s.name: s for m in db.messages for s in m.signals}
     mdf = MDF()
     data = {}
     total_rows = len(df)
@@ -147,8 +148,8 @@ def convert_gvret_to_mf4(
     logging.info(f"Starting CAN message decoding for {total_rows} rows...")
     for idx, row in enumerate(df.itertuples(index=False, name=None), 1):
         try:
-            # Turn off decode_choices to avoid decoding enumerations into strings since mf4 only supports numbers
-            message = db.decode_message(row[idx_id], bytes(row[idx_data]), decode_choices=False)
+            # Raw values: each channel's conversion applies the scaling and the value table names
+            message = db.decode_message(row[idx_id], bytes(row[idx_data]), decode_choices=False, scaling=False)
         except KeyError:
             logging.warning(f"Unknown CAN ID {row[idx_id]} at row {idx}, skipping")
             continue
@@ -160,10 +161,7 @@ def convert_gvret_to_mf4(
         if timestamp is None or pd.isna(timestamp):
             logging.warning(f"Invalid timestamp at row {idx}, skipping")
             continue
-        invalid_in_frame = invalid.get(row[idx_id], {})
         for signal, value in message.items():
-            if invalid_in_frame.get(signal) == value:
-                value = float("nan")
             if signal not in data:
                 data[signal] = ([], [])  # (timestamps, samples)
             data[signal][0].append(timestamp)
@@ -190,7 +188,8 @@ def convert_gvret_to_mf4(
             timestamps=sorted_timestamps[mask],
             name=key,
             encoding='utf-8',
-            unit=''
+            unit=signals[key].unit or '',
+            conversion=channel_conversion(signals[key])
         )
         return sig
 
