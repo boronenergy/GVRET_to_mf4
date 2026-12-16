@@ -33,5 +33,14 @@ convert_gvret_to_mf4(
 python -m gvret_to_mf4 input.gvret output.mf4 dbc_file.dbc --time_unit us
 ```
 
+## Invalid codes
+A DBC value table entry named `invalid` marks a raw code the sender uses when it has no valid reading. MF4 holds numbers only, so those samples are written as NaN instead of a plausible-looking value.
+
+## Tests
+```bash
+pip install -r requirements.txt pytest
+python -m pytest
+```
+
 ## License
 See [LICENSE](LICENSE.txt) for details.

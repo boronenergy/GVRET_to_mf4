@@ -24,6 +24,17 @@ from concurrent.futures import ThreadPoolExecutor
 _INITIAL_ERROR_LOG_COUNT = 10
 _ERROR_LOG_INTERVAL = 10000
 
+def invalid_values(db) -> dict:
+    """{frame id: {signal: physical value}} of the raw codes the DBC labels "invalid".
+
+    A sender that has no valid reading (a NaN) sends that code; MF4 holds numbers only, so the conversion writes
+    NaN for it instead of a plausible-looking value.
+    """
+    return {m.frame_id: {s.name: s.conversion.raw_to_scaled(raw, decode_choices=False)
+                         for s in m.signals for raw, name in (s.choices or {}).items() if str(name) == "invalid"}
+            for m in db.messages}
+
+
 def convert_gvret_to_mf4(
     input_file: str,
     output_file: str,
@@ -121,6 +132,7 @@ def convert_gvret_to_mf4(
         logging.error(f"Failed to convert CAN IDs: {e}")
         raise
 
+    invalid = invalid_values(db)
     mdf = MDF()
     data = {}
     total_rows = len(df)
@@ -148,7 +160,10 @@ def convert_gvret_to_mf4(
         if timestamp is None or pd.isna(timestamp):
             logging.warning(f"Invalid timestamp at row {idx}, skipping")
             continue
+        invalid_in_frame = invalid.get(row[idx_id], {})
         for signal, value in message.items():
+            if invalid_in_frame.get(signal) == value:
+                value = float("nan")
             if signal not in data:
                 data[signal] = ([], [])  # (timestamps, samples)
             data[signal][0].append(timestamp)
