@@ -33,5 +33,16 @@ convert_gvret_to_mf4(
 python -m gvret_to_mf4 input.gvret output.mf4 dbc_file.dbc --time_unit us
 ```
 
+## Scaling and value tables
+Each channel stores the raw CAN values plus a conversion taken from the DBC: scale, offset, unit, and the value table (`VAL_`) entries as text.
+- asammdf GUI: enum signals show their names, and a labelled code in a numeric signal (for example `invalid`) shows its label in the value column. The plot still draws that code's scaled value.
+- Scripts: `MDF.get()` returns an enum as its names, and a labelled code in a numeric signal as NaN. An enum that also holds unlabelled values comes back numeric with NaN for the labelled ones; `raw=True` gives the codes.
+
+## Tests
+```bash
+pip install -r requirements.txt pytest
+python -m pytest
+```
+
 ## License
 See [LICENSE](LICENSE.txt) for details.
